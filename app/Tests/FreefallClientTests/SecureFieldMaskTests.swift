@@ -256,6 +256,23 @@ import Testing
         #expect(s.newCapturer().seq == 40)  // the next frame is 41, which the brain accepts
     }
 
+    @Test func currentCaptureProblemClearsExactlyOnceOnRecovery() {
+        var cfg = SessionConfig()
+        cfg.captureEnabled = false
+        cfg.inputTap = false
+        let s = ClientSession(config: cfg)
+        var recovered: [String] = []
+        s.events.captureRecovered = { recovered.append($0) }
+        #expect(s.captureProblem == nil)
+        s.showCaptureProblem(ScreenCapturer.accessibilityProbeFailed, code: "accessibility")
+        #expect(s.captureProblem == ScreenCapturer.accessibilityProbeFailed)
+        #expect(ScreenCapturer.accessibilityProbeFailed.contains("Accessibility on"))
+        s.recoverCaptureProblem()
+        s.recoverCaptureProblem()
+        #expect(recovered == [ScreenCapturer.accessibilityProbeFailed])
+        #expect(s.captureProblem == nil)
+    }
+
     @Test func aLastingHoldIsReportedOncePerReasonAndClearedWhenFramesFlow() throws {
         let capture = ScreenCapturer(options: CaptureOptions(), clock: SessionClock()) { _ in }
         var reports: [SecureFieldMask.Hold?] = []

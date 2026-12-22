@@ -180,3 +180,54 @@ def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
             assert not s.acted
 
     asyncio.run(run())
+
+
+def test_initial_hold_never_calls_a_model_or_posts_input():
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, backend, decider = make('done "saved"\n', frames_held_max_s=0)
+    brain.ring.wait_first = AsyncMock(return_value=None)
+    brain.frames_held = lambda: (HELD, brain.clock.now())
+    result = asyncio.run(brain.run("what is this?"))
+    assert result.status == "error" and result.error == f"Screen withheld before planning: {HELD}"
+    assert not provider.calls and not decider.calls and not backend.posted
+
+
+def test_missing_first_frame_is_not_diagnosed_as_missing_accessibility():
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, backend, decider = make('done "saved"\n')
+    brain.ring.wait_first = AsyncMock(return_value=None)
+    result = asyncio.run(brain.run("what is this?"))
+    assert result.status == "error"
+    assert result.error == "No screen frame arrived before planning; no active capture hold was reported"
+    assert not provider.calls and not decider.calls and not backend.posted
+
+
+def test_initial_hold_recovers_on_first_safe_frame():
+    from test_brain import DISPLAY, make
+    from freefall.capture.ring import FrameRing
+    from freefall.types import Frame
+
+    async def run():
+        brain, provider, backend, _ = make('done "verified"\n', frames_held_max_s=1)
+        brain.ring = FrameRing()
+        held = (HELD, brain.clock.now())
+        brain.frames_held = lambda: held
+
+        async def first_wait_timeout(timeout):
+            assert timeout == 5.0
+            return None
+
+        brain.ring.wait_first = first_wait_timeout
+        task = asyncio.create_task(brain.run("test"))
+        await asyncio.sleep(0.12)
+        assert not task.done() and not provider.calls and not backend.posted
+        held = None
+        brain.ring.push(Frame(b"synthetic safe frame", 1280, 831, brain.clock.now(), display=DISPLAY))
+        result = await asyncio.wait_for(task, 2.0)
+        assert result.status == "done" and len(provider.calls) == 1
+
+    asyncio.run(run())

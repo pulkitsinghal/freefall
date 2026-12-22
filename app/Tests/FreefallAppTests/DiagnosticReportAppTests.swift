@@ -55,7 +55,26 @@ private func reportState(logDir: URL) -> (AppState, CapturePasteboard) {
     #expect(text.contains("--- brain.log: 1 lines kept, 0 left out ---"))
     #expect(text.contains("--- brain.1.log: 2 lines kept, 0 left out ---"))
     #expect(text.contains("ImportError: python-socks is required"))
-    #expect(text.contains("Last problem: Model call failed (openai:gpt-6-luna): key [redacted] refused"))
+    #expect(text.contains("Last problem shown (may be historical): Model call failed (openai:gpt-6-luna): key [redacted] refused"))
     #expect(!text.contains("sk-proj-reportsecret"))
     #expect(!text.contains("Dana"), "neither the request nor the model's summary")
+}
+
+@MainActor @Test func captureHoldIsReportedSeparatelyFromPreflightAndOldProblem() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("report-\(UUID().uuidString)")
+    let (s, board) = reportState(logDir: dir)
+    let session = ClientSession(config: SessionConfig())
+    s.session = session
+    s.wire(session)
+    s.showProblem(ScreenCapturer.needsAccessibility)
+    session.events.captureRecovered(ScreenCapturer.needsAccessibility)
+    #expect(s.answer == nil && !s.answerIsProblem)
+    var facts = s.reportFacts()
+    facts.captureProblem = ScreenCapturer.accessibilityProbeFailed
+    let report = DiagnosticReport.text(facts, logs: [], secrets: [])
+    #expect(report.contains("Accessibility: on"))
+    #expect(report.contains("Current capture problem: Capture paused"))
+    #expect(!report.contains("Last problem shown"))
+    s.copyReport()
+    #expect(board.text?.contains("Accessibility: on") == true)
 }

@@ -1031,6 +1031,15 @@ final class AppState: ObservableObject {
             let n = CompanionNotice.error(code: e.code, message: e.message)
             if n.full != n.short { self?.showProblem(n.full) }
         }
+        s.events.captureRecovered = { [weak self, weak s] previous in
+            guard let self, let s, self.session === s, self.answerIsProblem,
+                  ["accessibility", "capture_start"].contains(where: {
+                      self.answer == CompanionNotice.error(code: $0, message: previous).full
+                  }) else { return }
+            self.answer = nil
+            self.answerNote = nil
+            self.answerIsProblem = false
+        }
         s.events.clock = { [weak self] c in self?.clock(c) }
         s.events.log = { NSLog("Freefall: %@", $0) }
     }
