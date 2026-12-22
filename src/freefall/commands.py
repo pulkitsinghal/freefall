@@ -570,9 +570,22 @@ GRID = 1000
 
 
 def grid_to_px(value: int, size: int) -> int:
-    """0-1000 grid -> [0, size - 1] pixels (same rule as Gemini computer use)."""
-    v = max(0, min(GRID - 1, value))
-    return max(0, min(size - 1, int(v / GRID * size)))
+    """Scale first, then cap the endpoint to the last addressable pixel."""
+    if type(size) is not int or size <= 0:
+        raise ValueError("normalized coordinates need positive integer screenshot dimensions")
+    v = max(0, min(GRID, value))
+    return min(size - 1, v * size // GRID)
+
+
+def normalized_point(x: int, y: int, width: int, height: int) -> tuple[int, int]:
+    """Strict single point on a 0..1000 grid, in the actual image's pixels.
+
+    Keep separate from the internal drawing scaler: untrusted model output
+    that is non-integral or outside the grid must never become an edge click.
+    """
+    if any(type(v) is not int or not 0 <= v <= GRID for v in (x, y)):
+        raise ValueError("normalized coordinates must be integers from 0 to 1000")
+    return grid_to_px(x, width), grid_to_px(y, height)
 
 
 def grid_len_to_px(value: int, size: int) -> int:
@@ -613,6 +626,8 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     the two axes differently). Scroll amounts (DX DY) stay as they are, since
     the grammar defines them as an amount to scroll, not a place.
     """
+    if any(type(d) is not int or d <= 0 for d in (width, height)):
+        return Rejected(cmd.as_written, "normalized coordinates need positive integer screenshot dimensions", cmd.index)
     if cmd.verb in draw.ALL_DRAW_VERBS:
         return draw.to_frame(cmd, width, height)
     if cmd.verb not in COORD_VERBS:
@@ -650,7 +665,7 @@ class LineParser:
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
             raise ValueError(f"unknown coordinate space {self.space!r}; use one of {COORDINATE_SPACES}")
-        if self.space == NORM1000 and not (self.width and self.height and self.width > 0 and self.height > 0):
+        if self.space == NORM1000 and any(type(d) is not int or d <= 0 for d in (self.width, self.height)):
             # Without the frame size, grid points cannot be converted and
             # would reach the client as if they were pixels.
             raise ValueError(f"{NORM1000} needs the frame width and height, got {self.width}x{self.height}")
@@ -715,6 +730,10 @@ def model_space(model: str) -> str:
     # Qwen3-VL, Qwen3.5 and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
     # holo-3.1) point on a 0-1000 grid. Qwen2.5-VL uses pixels.
     name = model.rsplit("/", 1)[-1]
+    # The H Company Holo4 35B GGUF model card points to the same integer
+    # localization protocol. Do not guess the space of arbitrary Holo4 aliases.
+    if re.fullmatch(r"(?:hf\.co/)?hcompany/holo4-35b-a3b-gguf(?::[^/]+)?", model):
+        return NORM1000
     if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
         return NORM1000
     return NORM1000 if "gemini" in model else PIXELS
