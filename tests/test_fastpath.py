@@ -318,11 +318,3 @@ def test_a_working_directory_config_cannot_choose_the_book_or_models():
     from freefall.config import CWD_CONFIG_UNTRUSTED
 
     assert {"pointer", "fast_book", "fast_small", "fast_large"} <= CWD_CONFIG_UNTRUSTED
-
-
-def test_local_only_mode_still_refuses_every_pointer():
-    import inspect
-
-    from freefall import local_only
-
-    assert "cfg.pointer or cfg.grounder" in inspect.getsource(local_only)

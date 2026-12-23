@@ -18,7 +18,7 @@ fast_small = "ollama:qwen3-vl:4b-instruct"
 fast_large = "ollama:qwen3-vl:8b-instruct"
 ```
 
-Models must be on this computer. A config file in the working directory cannot set these fields. Local-only mode still refuses every pointer, this one included. A book must state that it is synthetic and patient-free, and cannot hold a whole screen.
+Models must be on this computer. A config file in the working directory cannot set these fields. A book must state that it is synthetic and patient-free, and cannot hold a whole screen.
 
 ## Where the time goes today
 
