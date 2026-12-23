@@ -46,6 +46,10 @@ TABLE = [
         ("select the last row", [-1]),
         ("the second to last row", [-2]),
         ("the 3rd patient", [3]),
+        ("the last patient row", [-1]),
+        ("the first and last rows", [1, -1]),
+        ("the second through fourth rows", [2, 3, 4]),
+        ("the 2nd, 3rd and second to last rows", [2, 3, -2]),
         # Not a row by its place.
         ("the 12:30 appointment", []),
         ("last name field", []),
@@ -198,10 +202,10 @@ def test_a_table_that_moved_is_not_marked_at_the_old_place():
     assert not row_unmoved(a, frame(8), 0.26)
 
 
-def test_guide_stops_reading_just_past_the_row():
+def test_guide_reads_the_whole_table_to_see_a_row_that_reads_the_same():
     model = Reader(TABLE)
     ask(model, "Point to row 2", guide=True, max_turns=1)
-    assert model.sent == 3
+    assert model.sent == len(TABLE)
 
 
 def test_the_row_is_counted_once_so_it_stays_the_same_row():
@@ -226,4 +230,40 @@ def test_other_requests_cost_no_extra_call():
 
 
 def test_a_stop_ends_the_reading():
-    assert asyncio.run(read_rows(Reader(TABLE), Frame(b"", 1, 1, 0.0), None, lambda: True)) == []
+    assert asyncio.run(read_rows(Reader(TABLE), Frame(b"", 1, 1, 0.0), lambda: True)) == []
+
+
+# --------------------------------------------------------- tables that are easy to miscount
+class Whole:
+    """Answers with the text exactly as given."""
+
+    def __init__(self, text):
+        self.text = text
+
+    async def stream(self, messages, *, images=(), max_tokens=0):
+        yield self.text
+
+
+def rows_of(text):
+    return asyncio.run(read_rows(Whole(text), Frame(b"", 1, 1, 0.0)))
+
+
+def test_the_last_row_of_a_table_longer_than_the_limit_is_not_guessed():
+    assert pick(rows_of("".join(f"Fixture item {i}\n" for i in range(75))), -1) is None
+
+
+def test_a_markdown_header_and_its_rule_are_not_rows():
+    rows = rows_of("| Time | Name |\n|---|---|\n| 8:00 | Fixture Kestrel |\n| 8:30 | Fixture Marlin |\n")
+    assert pick(rows, 1) == "| 8:00 | Fixture Kestrel |"
+
+
+@pytest.mark.parametrize(
+    "text", ["click the first available appointment", "open the last cancelled appointment", "the first completed row"]
+)
+def test_a_filtered_ordinal_is_not_a_plain_row_number(text):
+    assert asked_rows(text) == []
+
+
+def test_guide_is_told_of_a_duplicate_further_down():
+    rows = rows_of("Fixture Elm\nFixture Oak\nFixture Ash\nFixture Yew\nFixture Elm\n")
+    assert "other rows read the same" in row_hint([1], rows, {1: (10, 10)}, True)

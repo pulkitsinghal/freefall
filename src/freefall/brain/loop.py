@@ -878,11 +878,8 @@ class Brain:
         if len(asked) <= MAX_ASKED:
             t0 = self.clock.now()
             try:
-                # Guide only points: it can stop reading at the row. Before
-                # acting, all rows are read, to see that no other reads the same.
-                enough = max(asked) if self.cfg.guide and min(asked) > 0 else None
                 shown = model_view(frame, self.space)
-                rows = await read_rows(self.provider, shown, enough, lambda: self.killswitch.stopped)
+                rows = await read_rows(self.provider, shown, lambda: self.killswitch.stopped)
                 for n in asked:
                     text = pick(rows, n)
                     if text and rows.count(text) == 1 and not self.killswitch.stopped:

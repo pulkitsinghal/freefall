@@ -33,10 +33,13 @@ _CARDINALS = "one two three four five six seven eight nine ten eleven twelve".sp
 _ORD = rf"(?:{'|'.join(_WORDS)}|\d{{1,2}}(?:st|nd|rd|th))"
 _THING = r"(?:rows?|entry|entries|appointments?|patients?)"
 _NUM = rf"(?:\d{{1,2}}(?!\d|[.:]\d|%)|{'|'.join(_CARDINALS)})"
-_FROM_END = re.compile(
-    rf"\b(?:({_ORD})[ -](?:to|from)[ -](?:the )?(?:last|bottom)|(?:last|bottom))(?: \w+)? {_THING}\b", re.I
-)
-_NTH = re.compile(rf"\b({_ORD})(?: \w+)? {_THING}\b", re.I)
+# Words between the number and the noun that leave the counting as it is. Any
+# other ("first available appointment") picks among the rows: not a place.
+_PLAIN = r"(?:table|list|grid|visible|whole|entire|full|data|patient|schedule|appointment)"
+_FROM_END = rf"(?:(?:{_ORD}[ -](?:to|from)[ -](?:the )?)?(?:last|bottom))"
+_PLACE = rf"(?:{_FROM_END}|{_ORD})"
+_JOIN = r"(?:\s*,\s*(?:and )?|\s+and\s+|\s+(?:to|through)\s+)(?:the )?"
+_NTH = re.compile(rf"\b({_PLACE}(?:{_JOIN}{_PLACE})*)(?: {_PLAIN})? {_THING}\b", re.I)
 _ROW_N = re.compile(
     rf"\b{_THING} (?:number |no\.? ?|# ?)?({_NUM}(?:(?:\s*,\s*(?:and )?|\s+and\s+|\s*[-\u2013]\s*|\s+(?:to|through)\s+){_NUM})*)\b",
     re.I,
@@ -104,25 +107,36 @@ def _number(word: str) -> int:
     return int(re.match(r"\d+", word)[0])
 
 
+def _place(word: str) -> int:
+    """The row one ordinal names: "fifth" is 5, "second to last" -2."""
+    n = re.match(_ORD, word, re.I)
+    if re.fullmatch(_FROM_END, word, re.I):
+        return -_number(n[0]) if n else -1
+    return _number(word)
+
+
+def _listed(text: str, item: str, number) -> list[int]:
+    """The rows in "2, 4 and 7" or "2 through 4", in the order written."""
+    rows: list[int] = []
+    span = False
+    for part in re.findall(rf"{item}|[-\u2013]|\bto\b|\bthrough\b", text, re.I):
+        if not re.fullmatch(item, part, re.I):
+            span = True
+            continue
+        n = number(part)
+        rows.extend(range(rows[-1] + 1, n + 1) if span and rows and rows[-1] > 0 and n > 0 else [n])
+        span = False
+    return rows
+
+
 def asked_rows(text: str) -> list[int]:
     """The rows `text` names by position: 5 is the fifth, -1 the last.
     Empty when it names none, or only on a screen it has yet to open."""
     found: list[tuple[int, int]] = []
-    for m in _FROM_END.finditer(text):
-        found.append((m.start(), -_number(m[1]) if m[1] else -1))
-    taken = [m.span() for m in _FROM_END.finditer(text)]
     for m in _NTH.finditer(text):
-        if not any(a <= m.start() < b for a, b in taken):
-            found.append((m.start(), _number(m[1])))
+        found.extend((m.start(), n) for n in _listed(m[1], _PLACE, _place))
     for m in _ROW_N.finditer(text):
-        parts = re.findall(rf"{_NUM}|[-\u2013]|\bto\b|\bthrough\b", m[1], re.I)
-        rows: list[int] = []
-        for i, part in enumerate(parts):
-            if re.fullmatch(_NUM, part, re.I):
-                n = _number(part)
-                spans = i and not re.fullmatch(_NUM, parts[i - 1], re.I) and rows
-                rows.extend(range(rows[-1] + 1, n + 1) if spans else [n])
-        found.extend((m.start(), n) for n in rows)
+        found.extend((m.start(), n) for n in _listed(m[1], _NUM, _number))
     if not found or _LATER.search(text[: min(at for at, _ in found)]):
         return []
     return [n for n in dict.fromkeys(n for _, n in sorted(found, key=lambda f: f[0])) if n]
@@ -142,23 +156,39 @@ def pick(rows: list[str], n: int) -> str | None:
     printed = printed_numbers(rows)
     if printed and n > 0:
         return rows[printed.index(n)] if n in printed else None
+    if n < 0 and not getattr(rows, "whole", True):
+        return None  # the end of the table was not read
     i = n - 1 if n > 0 else len(rows) + n
     return rows[i] if 0 <= i < len(rows) else None
 
 
-async def read_rows(provider, shown: Frame, enough: int | None, stopped=lambda: False) -> list[str]:
-    """The rows of the table on `shown`, in order. Stops after `enough` rows
-    (None: all of them) unless they carry printed numbers."""
-    rows: list[str] = []
+class Rows(list):
+    """The rows read. `whole`: no more rows followed the last one."""
+
+    whole = True
+
+
+# The line under a Markdown header: |---|---|
+_RULE = re.compile(r"\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?")
+
+
+async def read_rows(provider, shown: Frame, stopped=lambda: False) -> list[str]:
+    """The rows of the table on `shown`, in order: all of them, up to
+    MAX_ROWS, since a row further down may read the same as the one asked for."""
+    rows = Rows()
     buf = ""
 
     def take(line: str) -> bool:
         line = " ".join(line.split())
-        if line and not line.startswith("```"):
+        if _RULE.fullmatch(line):
+            if len(rows) == 1:
+                rows.clear()  # it was the header
+        elif line and not line.startswith("```"):
+            if len(rows) == MAX_ROWS:
+                rows.whole = False
+                return True
             rows.append(line[:ROW_CHARS])
-        # One row more than asked, so a printed 1, 2 can be told from data.
-        full = enough is not None and len(rows) > enough and printed_numbers(rows) is None
-        return full or len(rows) >= MAX_ROWS
+        return False
 
     messages = [Message("system", _SYSTEM), Message("user", _ASK)]
     async with (
@@ -173,7 +203,9 @@ async def read_rows(provider, shown: Frame, enough: int | None, stopped=lambda: 
                 line, buf = buf.split("\n", 1)
                 if take(line):
                     return rows
-    if buf.strip():
+    if getattr(getattr(provider, "timing", None), "truncated", False):
+        rows.whole = False  # cut off by the token limit, the last line perhaps halfway
+    elif buf.strip():
         take(buf)
     return rows
 
