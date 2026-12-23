@@ -1,4 +1,5 @@
 import Foundation
+import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -131,4 +132,11 @@ private func step(_ id: String, _ line: String) -> Step {
                             mode: "background", steps: [Step(id: "c_1", line: "type \"lunch with Priya at noon\"", text: "", status: .done)])
     let back = try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s")))
     #expect(back[0].title == title && !back[0].titleIsRedacted)
+}
+
+@Test func aRefusedClickIsNotShownAsClicked() {
+    let refused = ExecOutcome(ok: false, error: "off_target_window: blocked by another app's window", via: "none")
+    #expect(Step.words(for: "click 49 111 left", outcome: refused) == "Not sent: click")
+    #expect(Step.words(for: "type \"private words\"", outcome: ExecOutcome(ok: false, error: "target_changed", via: "pid-events")) == "Not finished: type")
+    #expect(Step.words(for: "click 49 111 left", outcome: ExecOutcome(ok: true, via: "hid-events")) == "Clicked")
 }

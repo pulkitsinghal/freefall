@@ -404,6 +404,33 @@ def _cmd_serial(cmd_id) -> int:
     return 0
 
 
+# Why a task stopped, in words for the user. Only for codes listed here: the
+# rest of a client error may hold text from the screen or another app.
+REFUSAL_REASONS = {
+    "off_target_window": "that spot is covered by another app's window, or is outside the app's window. "
+    "Nothing was clicked. Move what covers it and try again",
+    "no_target_app": "the app Freefall was acting in is not available. Nothing was sent",
+    "target_changed": "another app came to the front, so Freefall stopped typing",
+    "target_not_front": "the app Freefall was acting in is not in front, so nothing was typed",
+    "off_target_element": "the target is not in the app Freefall is acting in. Nothing was sent",
+    "element_disabled": "that control is disabled. Nothing was sent",
+    "no_frame_mapping": "the screenshot could not be matched to the screen. Nothing was sent",
+    "bad_command": "the app did not accept that step. Nothing was sent",
+    "mode_unavailable": "that mode is not available. Nothing was sent",
+    "citrix_viewer_scope_changed": "Citrix Viewer must have exactly one visible window. Nothing was sent",
+}
+
+
+def refusal_reason(error, verdict=None) -> str:
+    """The stop reason for a step that did not run, with its error code."""
+    code = error.split(":")[0].strip() if isinstance(error, str) else ""
+    if why := REFUSAL_REASONS.get(code):
+        return f"{why} ({code})"
+    if not error and verdict == "deny":
+        return "that step was not allowed. Nothing was sent"
+    return "command failed or denied"
+
+
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
     if not isinstance(error, str) or mode not in ("background", "dry-run"):
@@ -579,7 +606,9 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")
+                self.killswitch.trigger(
+                    timing.extra.get("stop_reason") or refusal_reason(error, timing.extra.get("verdict"))
+                )
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

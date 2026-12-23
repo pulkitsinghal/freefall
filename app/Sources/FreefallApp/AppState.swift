@@ -1522,7 +1522,7 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line, outcome: out), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }
@@ -1563,6 +1563,14 @@ extension Step {
         s.line = "\(prefix) [typed \(n) \(chars)]"
         s.text = "Typed \(n) \(chars)"
         return s
+    }
+
+    /// The words for a step that ran, or that did not: "Clicked" only when it
+    /// was. `via` "none" means no input was posted.
+    static func words(for line: String, outcome: ExecOutcome) -> String {
+        if outcome.ok { return words(for: line) }
+        let verb = line.split(separator: " ").first.map(String.init) ?? "step"
+        return outcome.via == "none" ? "Not sent: \(verb)" : "Not finished: \(verb)"
     }
 
     /// Plain words for a command line ("click 712 116" -> "Clicked").
