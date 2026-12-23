@@ -22,6 +22,7 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
+from ..capture.model_view import model_view
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
@@ -30,7 +31,6 @@ from ..commands import (
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
     MUTATING,
-    NORM1000,
     Command,
     LineParser,
     Rejected,
@@ -41,6 +41,7 @@ from ..commands import (
     element_describe,
     parse_line,
     quote,
+    px_to_space,
 )
 from ..decide import base as dq
 from ..decide.base import Decider
@@ -240,7 +241,8 @@ class BrainConfig:
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
     # How the planner writes X Y: "auto" (the provider's convention), "pixels"
-    # or "norm1000" (a 0-1000 grid, converted to the frame's pixels).
+    # "norm1000" (a 0-1000 grid) or "resized" (pixels of the image the model is
+    # sent). Both are converted to the frame's pixels.
     coordinate_space: str = "auto"
     # The user's spoken language (ISO 639-1, "" = not set): a hint in the
     # planner prompt. Command words stay English whatever it is.
@@ -851,8 +853,8 @@ class Brain:
         el = dict(labels)[answers[0].choice]
         m = Mapping.for_frame(frame)
         center = m.to_shot(el.x + el.w / 2, el.y + el.h / 2) if el.w else None
-        if center and self.space == NORM1000:
-            center = (round(center[0] * 1000 / frame.width), round(center[1] * 1000 / frame.height))
+        if center:
+            center = px_to_space(*center, frame.width, frame.height, self.space)
         where = f" at {center[0]} {center[1]}" if center else ""
         self.hints.append(f"User most likely means: {answers[0].choice}{where}")
         self.print(f"target -> {answers[0].choice}{where}")
@@ -2076,11 +2078,16 @@ class Brain:
                 f"Use image {len(frames)} for screen coordinates. "
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
+        # What the model looks at, and the only size it is told: `frame` itself
+        # unless it answers in resized pixels.
+        shown = model_view(frame, self.space)
         cursor_px = self._cursor_px(frame)
+        if cursor_px is not None and shown is not frame:
+            cursor_px = px_to_space(*cursor_px, frame.width, frame.height, self.space)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
             task=self.task,
-            frame=frame,
+            frame=shown,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
@@ -2104,7 +2111,7 @@ class Brain:
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
-        images = list(frames) + self.extra_images
+        images = [*(model_view(f, self.space) for f in frames[:-1]), shown, *self.extra_images]
         self.extra_images = []
         prompt = system_prompt(
             self.space,
