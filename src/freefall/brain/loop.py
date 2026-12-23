@@ -2008,6 +2008,9 @@ class Brain:
             self.feedback.append("inspect failed: region outside the screenshot")
             return
         box = (left, top, right, bottom)
+        # In the numbers the model writes, or it would click by the wrong scale.
+        size = frame.width, frame.height, self.space
+        told = (*px_to_space(left, top, *size), *px_to_space(right, bottom, *size))
         try:
             img = Image.open(BytesIO(frame.jpeg))
             crop = img.crop(box)
@@ -2017,7 +2020,7 @@ class Brain:
             buf = BytesIO()
             crop.convert("RGB").save(buf, "JPEG", quality=80)
             self.extra_images.append(
-                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
+                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {told}")
             )
         except Exception as exc:
             self.feedback.append(f"inspect failed: {exc}")
@@ -2030,7 +2033,7 @@ class Brain:
             except Exception:
                 chain = []
             if chain:
-                self.feedback.append(f"AX at inspect {box} center: " + " < ".join(e.label() for e in chain[:3]))
+                self.feedback.append(f"AX at inspect {told} center: " + " < ".join(e.label() for e in chain[:3]))
 
     # -------------------------------------------------------------- app watch
     async def _watch_app_response(self, timing: ActionTiming) -> None:
@@ -2112,12 +2115,13 @@ class Brain:
                 t.feedback_t = request_t
         if self.extra_images:
             # The number of full screenshots is only known on this turn.
+            bounds = "0-1000 grid" if self.space == NORM1000 else "pixel"
             zooms = ". ".join(
                 f"Image {i} shows {crop.label}" for i, crop in enumerate(self.extra_images, len(frames) + 1)
             )
             self.feedback.append(
                 f"Use image {len(frames)} for screen coordinates. "
-                f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
+                f"Zooms from the previous turn use {bounds} bounds (left, top, right, bottom). {zooms}."
             )
         # What the model looks at, and the only size it is told: `frame` itself
         # unless it answers in resized pixels.
