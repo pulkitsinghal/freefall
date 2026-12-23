@@ -417,7 +417,6 @@ REFUSAL_REASONS = {
     "no_frame_mapping": "the screenshot could not be matched to the screen. Nothing was sent",
     "bad_command": "the app did not accept that step. Nothing was sent",
     "mode_unavailable": "that mode is not available. Nothing was sent",
-    "citrix_viewer_scope_changed": "Citrix Viewer must have exactly one visible window. Nothing was sent",
 }
 
 
