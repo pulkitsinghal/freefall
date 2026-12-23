@@ -51,7 +51,11 @@ def score_normalized_reply(
     if any(type(d) is not int or not 0 < d <= 4096 for d in (width, height)):
         raise ValueError("invalid screenshot dimensions")
     with Image.open(BytesIO(image), formats=("JPEG", "PNG")) as decoded:
-        if decoded.size != (width, height) or decoded.getexif().get(274, 1) != 1 or getattr(decoded, "n_frames", 1) != 1:
+        if (
+            decoded.size != (width, height)
+            or decoded.getexif().get(274, 1) != 1
+            or getattr(decoded, "n_frames", 1) != 1
+        ):
             raise ValueError("screenshot dimensions, orientation, or frame count changed")
         decoded.load()
     if len(bounds) != 4 or any(type(n) is not int for n in bounds):

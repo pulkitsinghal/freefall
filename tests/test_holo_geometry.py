@@ -46,7 +46,9 @@ def synthetic_calculator():
     f = BytesIO()
     fixture.save(f, format="PNG")
     image = f.getvalue()
-    return dict(image=image, expected_sha256=hashlib.sha256(image).hexdigest(), width=width, height=height, bounds=bounds)
+    return dict(
+        image=image, expected_sha256=hashlib.sha256(image).hexdigest(), width=width, height=height, bounds=bounds
+    )
 
 
 def test_synthetic_calculator_exact_hit_and_half_open_bounds(synthetic_calculator):
@@ -93,10 +95,13 @@ def test_invalid_image_dimensions_are_refused(dimension):
         normalized_point(500, 500, 1280, dimension)
 
 
-@pytest.mark.parametrize("spec", [
-    "ollama:hf.co/Hcompany/Holo-3.1-35B-A3B-GGUF:Q4_K_M",
-    "ollama:hf.co/Hcompany/Holo4-35B-A3B-GGUF:Q4_K_M",
-])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "ollama:hf.co/Hcompany/Holo-3.1-35B-A3B-GGUF:Q4_K_M",
+        "ollama:hf.co/Hcompany/Holo4-35B-A3B-GGUF:Q4_K_M",
+    ],
+)
 def test_live_grounding_and_planner_share_the_exact_grid(spec):
     import asyncio
 
