@@ -759,6 +759,8 @@ def json_point(data: Any) -> tuple[int, int] | None:
         return None
     if any(type(c) not in (int, float) or not 0 <= c <= 1_000_000 for c in v):
         return None
+    if max(v) <= 1 and any(type(c) is float for c in v):
+        return None  # fractions of the screen: read as pixels they are its top left corner
     if n == 2:
         return round(v[0]), round(v[1])
     x0, y0, x1, y1 = v
@@ -776,6 +778,13 @@ def json_command(data: Any) -> str | None:
     actions = [data[k] for k in ("action", "type") if k in data]
     verb = JSON_ACTIONS.get(actions[0].strip().lower()) if len(actions) == 1 and isinstance(actions[0], str) else None
     return f"{verb} {point[0]} {point[1]}" if verb else None
+
+
+def _names_a_place(text: str) -> bool:
+    try:
+        return json_point(load_json(text)) is not None
+    except ValueError:
+        return True  # JSON, but not to be trusted
 
 
 def reply_point(text: str) -> tuple[int, int] | None:
@@ -860,14 +869,22 @@ class LineParser:
 
     def _json(self, text: str) -> list[Parsed]:
         text = text.rstrip("`").rstrip()
+        first = not self.pending
         self.pending += text + "\n"
         if len(self.pending) > MAX_JSON_CHARS:
             self._drop_json()
             return []
         try:
             data = load_json(self.pending)
-        except json.JSONDecodeError:
-            return []  # not complete yet
+        except json.JSONDecodeError as e:
+            if not first or e.pos >= len(text) or e.msg.startswith("Unterminated string"):
+                return []  # not complete yet
+            # More lines cannot complete it: a sentence that starts with a
+            # bracket, unless a whole command came before the extra words.
+            self.pending = ""
+            if e.msg != "Extra data" or not _names_a_place(text[: e.pos]):
+                return self._command(text)
+            data, self.pending = None, text
         except ValueError:
             data = None  # complete, but not something to trust (a repeated key, NaN)
         raw, self.pending = " ".join(self.pending.split()), ""
