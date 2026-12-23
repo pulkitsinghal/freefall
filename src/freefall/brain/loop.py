@@ -31,6 +31,8 @@ from ..commands import (
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
     MUTATING,
+    NORM1000,
+    SHOW_VERBS,
     Command,
     LineParser,
     Rejected,
@@ -39,6 +41,7 @@ from ..commands import (
     element_name,
     element_names,
     element_describe,
+    parse_all,
     parse_line,
     quote,
     px_to_space,
@@ -69,6 +72,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
+from .rows import MAX_ASKED, asked_rows, find_row, is_row_mark, pick, read_rows, row_hint, row_marks, row_unmoved
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
@@ -661,6 +665,10 @@ class Brain:
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
+        # Guide, a request that names rows by place: the frame they were
+        # counted on, each row's height on it (0-1) and the lines marking them.
+        self._rows_shown: tuple[Frame, dict[int, float], str] | None = None
+        self._rows_text = ""
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
@@ -858,6 +866,42 @@ class Brain:
         where = f" at {center[0]} {center[1]}" if center else ""
         self.hints.append(f"User most likely means: {answers[0].choice}{where}")
         self.print(f"target -> {answers[0].choice}{where}")
+
+    async def _count_rows(self, utterance: str, frame: Frame) -> None:
+        """A request that names a row by its place ("row 5"): find out which row
+        that is (rows.py) once, before anything on screen can move."""
+        asked = asked_rows(utterance)
+        if not asked or not self.provider.supports_images:
+            return
+        rows: list[str] = []
+        at: dict[int, tuple[int, int]] = {}
+        if len(asked) <= MAX_ASKED:
+            t0 = self.clock.now()
+            try:
+                # Guide only points: it can stop reading at the row. Before
+                # acting, all rows are read, to see that no other reads the same.
+                enough = max(asked) if self.cfg.guide and min(asked) > 0 else None
+                shown = model_view(frame, self.space)
+                rows = await read_rows(self.provider, shown, enough, lambda: self.killswitch.stopped)
+                for n in asked:
+                    text = pick(rows, n)
+                    if text and rows.count(text) == 1 and not self.killswitch.stopped:
+                        if (spot := await find_row(self.provider, shown, text, self.space)) is not None:
+                            at[n] = spot
+            except Exception as exc:
+                self.print(f"rows could not be read: {error_text(exc, limit=200)}")
+            # Row text is the user's data: only the count is printed and logged.
+            self.print(f"rows read: {len(rows)} for {asked}")
+            self._log("rows", asked=asked, read=len(rows), s=round(self.clock.now() - t0, 2))
+        now = self.ring.newest() or frame
+        high = 1000 if self.space == NORM1000 else model_view(frame, self.space).height
+        at = {n: spot for n, spot in at.items() if row_unmoved(frame, now, spot[1] / high)}
+        if self.cfg.guide:
+            self._rows_shown = (frame, {n: spot[1] / high for n, spot in at.items()}, row_marks(utterance, at))
+            self._rows_text = " ".join(pick(rows, n) or "" for n in at)
+        hint = row_hint(asked, rows, at, self.cfg.guide)
+        self.hints.append(hint)
+        self.private_hints.append(hint)
 
     # ---------------------------------------------------------------- dispatch
     def refuses(self, cmd: Command) -> bool:
@@ -2224,6 +2268,32 @@ class Brain:
                 if p.verb == "done":
                     done_queued = True
 
+        marks: list = []
+        handle_line = handle
+        if self._rows_shown is not None:
+            counted, heights, lines = self._rows_shown
+            if all(row_unmoved(counted, frame, y) for y in heights.values()):
+                marks = parse_all(lines, width=frame.width, height=frame.height, space=self.space)
+            else:
+                self.print("the rows moved since they were counted: not marked")
+
+            def handle(parsed: list, now: float, ls: float | None) -> None:
+                """The rows' own marks go up with the answer; the model's marks for them are left out."""
+                nonlocal marks
+                kept: list = []
+                for p in parsed:
+                    if isinstance(p, Command) and p.verb in SHOW_VERBS - {"answer", "el_answer", "clear", "erase"}:
+                        label = str(p.args.get("label") or p.args.get("text") or "")
+                        if is_row_mark(label, self.task, self._rows_text):
+                            self._log("row_mark_replaced", turn=turn, verb=p.verb)
+                            continue
+                    ends = isinstance(p, Command) and p.verb == "done"
+                    told = isinstance(p, Command) and p.verb in {"answer", "el_answer", "say"}
+                    kept += [*marks, p] if ends else [p, *marks] if told else [p]
+                    if ends or told:
+                        marks, self._rows_shown = [], None
+                handle_line(kept, now, ls)
+
         guard = StreamGuard()
         try:
             async for raw_chunk in stream:
@@ -2278,6 +2348,9 @@ class Brain:
                     )
                 else:
                     handle(parser.flush(), self.clock.now(), line_start)
+                    if marks and not self._inspected and not rejected:
+                        self._rows_shown = None
+                        handle_line(marks, self.clock.now(), None)
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
@@ -2941,6 +3014,7 @@ class Brain:
             )
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
+        await self._count_rows(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
