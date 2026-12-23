@@ -14,13 +14,15 @@ import argparse
 import asyncio
 import json
 import random
+import tempfile
 import threading
 import time
 from pathlib import Path
 
+import numpy as np
 from freefall.act.executor import Executor
 from freefall.brain.loop import Brain, BrainConfig
-from freefall.capture.gate import ChangeGate, downscale, encode_jpeg
+from freefall.capture.gate import downscale, encode_jpeg
 from freefall.capture.ring import FrameRing
 from freefall.clock import SessionClock
 from freefall.config import Config
@@ -28,6 +30,7 @@ from freefall.fastpath.book import Book
 from freefall.fastpath.pointer import FastPointer, ModelGrounder
 from freefall.providers import get_provider
 from freefall.providers.fake import FakeProvider
+from freefall.safety import acting
 from freefall.safety.gate import SafetyGate
 from freefall.safety.killswitch import KillSwitch
 from freefall.types import DisplayGeometry, Frame
@@ -51,6 +54,28 @@ class PageBackend:
         self.desk("mouse", kind=kind, x=e.x, y=e.y)
 
 
+class MacGate:
+    """The Mac app's FrameGate.swift: 256 x 160 luma points, any point moving by
+    more than 6 is a change; a heartbeat every second. Not the Python capture's
+    ChangeGate, whose small thumbnail misses a ticked box."""
+
+    def __init__(self):
+        self.last, self.sent = None, -9.0
+
+    def check(self, im, t: float) -> tuple[bool, bool]:
+        w, h = im.size
+        xs = np.minimum(w - 1, (np.arange(256) * w + w // 2) // 256)
+        ys = np.minimum(h - 1, (np.arange(160) * h + h // 2) // 160)
+        grid = np.asarray(im.convert("L"), dtype=np.int16)[np.ix_(ys, xs)]
+        changed = self.last is None or bool((np.abs(grid - self.last) > 6).any())
+        if changed:
+            self.last = grid
+        keep = changed or t - self.sent >= 1.0
+        if keep:
+            self.sent = t
+        return keep, changed
+
+
 class Camera(threading.Thread):
     """Grab, downscale, encode, change-gate, push: the client's capture loop."""
 
@@ -60,7 +85,7 @@ class Camera(threading.Thread):
         self.on, self.shot_ms, self.prep_ms = True, [], []
 
     def run(self) -> None:
-        gate = ChangeGate()
+        gate = MacGate()
         while self.on:
             a = time.perf_counter()
             im = self.desk.shot()
@@ -70,7 +95,7 @@ class Camera(threading.Thread):
             self.shot_ms.append((b - a) * 1000)
             self.prep_ms.append((time.perf_counter() - b) * 1000)
             t = self.clock.now()
-            keep, changed, _ = gate.check(small, t)
+            keep, changed = gate.check(small, t)
             if keep:
                 geo = DisplayGeometry(1, 0, 0, W, H, 2.0)
                 self.ring.push(Frame(jpeg, *small.size, t, display=geo, changed=changed))
@@ -170,6 +195,10 @@ async def run(a) -> list[dict]:
                             "openai-compatible": f"http://127.0.0.1:{a.small_port}/v1"})  # fmt: skip
     model = lambda s: ModelGrounder(get_provider(s, cfg)) if s else None  # noqa: E731
     pointer = FastPointer(Book.load(a.book) if a.book else None, model(a.small), model(a.large))
+    # As the tests do: these clicks never reach this Mac, so they must not hold
+    # the one-agent lock and keep the user's own Freefall from acting.
+    lock = Path(tempfile.mkdtemp()) / acting.FILE_NAME
+    acting.lock_path = lambda: lock
     desk, rows = Desk(), []
     for g in (pointer.small, pointer.large):  # load it first; not scored
         if g:
