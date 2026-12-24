@@ -848,8 +848,7 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                reason = "User input interrupted the task" if d.get("scope") == "user-input" else "User stopped the task"
-                await self.stop(reason=reason)
+                await self.stop(reason=self.NACK_REASONS.get(d.get("scope"), "The app stopped the task"))
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
@@ -1221,6 +1220,8 @@ class Session:
                 continue
             self.fresh_after = None
             return
+
+    NACK_REASONS = {"user-input": "User input interrupted the task", "escape": "User stopped the task"}
 
     def record_stop(self, task_id: int, reason: str) -> None:
         """Fixed local explanations only, never the request or screen text."""
@@ -1792,7 +1793,7 @@ class Session:
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":
-                await self.stop()
+                await self.stop(reason="A connected agent stopped the task")  # an MCP client, not the user
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)

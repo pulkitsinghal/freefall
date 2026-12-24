@@ -412,6 +412,22 @@ public final class ClientSession {
 
     func startCapture() {
         let c = newCapturer()
+        follow(c)
+        capturer = c
+        capturing = true
+        Task {
+            do { try await c.start() } catch {
+                await MainActor.run {
+                    self.captureStartFailed(c, error: error, permitted: ScreenCapturer.hasPermission)
+                }
+            }
+        }
+        watchTargetApp()
+    }
+
+    /// Holds and errors from `c` count only while it is this session's
+    /// capturer: a replaced one may still have a callback on its way.
+    func follow(_ c: ScreenCapturer) {
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onHold = { [weak self, weak c] why, since in
             DispatchQueue.main.async {
@@ -434,16 +450,6 @@ public final class ClientSession {
                 }
             }
         }
-        capturer = c
-        capturing = true
-        Task {
-            do { try await c.start() } catch {
-                await MainActor.run {
-                    self.captureStartFailed(c, error: error, permitted: ScreenCapturer.hasPermission)
-                }
-            }
-        }
-        watchTargetApp()
     }
 
     private var lastCaptureFailure: String?

@@ -231,3 +231,22 @@ def test_initial_hold_recovers_on_first_safe_frame():
         assert result.status == "done" and len(provider.calls) == 1
 
     asyncio.run(run())
+
+
+def test_grounding_never_sees_a_frame_from_before_a_hold():
+    # Grounding sends a picture to a model of its own, before the first turn.
+    from unittest.mock import AsyncMock
+    from test_brain import make
+
+    brain, provider, _, _ = make('done "saved"\n', frames_held_max_s=0)  # the ring already has a frame
+    brain.ground_target = AsyncMock()
+    brain.frames_held = lambda: (HELD, brain.clock.now())
+    assert asyncio.run(brain.run("what is this?")).status == "error"
+    brain.ground_target.assert_not_awaited()
+    assert not provider.calls
+
+    brain, provider, _, _ = make(["click 10 10\n", 'done "saved"\n'])
+    brain.ground_target = AsyncMock()
+    assert asyncio.run(brain.run("what is this?")).status == "done"
+    brain.ground_target.assert_awaited_once()  # once per task, not once per turn
+    assert len(provider.calls) == 2

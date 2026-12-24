@@ -2936,7 +2936,9 @@ class Brain:
                     return RunResult("error", error=f"Screen withheld before planning: {why}")
                 first = self.ring.newest()
             if first is None:
-                return RunResult("error", error="No screen frame arrived before planning; no active capture hold was reported")
+                return RunResult(
+                    "error", error="No screen frame arrived before planning; no active capture hold was reported"
+                )
         utterance = self.transcript[-1] if self.transcript else task
         grounded = False
         result = RunResult("max_turns")

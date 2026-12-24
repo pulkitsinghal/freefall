@@ -1,5 +1,5 @@
 import Foundation
-import FreefallClient
+@testable import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -69,8 +69,10 @@ private func reportState(logDir: URL) -> (AppState, CapturePasteboard) {
     s.showProblem(ScreenCapturer.needsAccessibility)
     session.events.captureRecovered(ScreenCapturer.needsAccessibility)
     #expect(s.answer == nil && !s.answerIsProblem)
-    var facts = s.reportFacts()
-    facts.captureProblem = ScreenCapturer.accessibilityProbeFailed
+    #expect(s.reportFacts().captureProblem == nil)
+    session.showCaptureProblem(ScreenCapturer.accessibilityProbeFailed, code: "accessibility")
+    let facts = s.reportFacts()
+    #expect(facts.captureProblem == ScreenCapturer.accessibilityProbeFailed)
     let report = DiagnosticReport.text(facts, logs: [], secrets: [])
     #expect(report.contains("Accessibility: on"))
     #expect(report.contains("Current capture problem: Capture paused"))

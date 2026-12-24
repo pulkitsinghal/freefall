@@ -1543,15 +1543,18 @@ extension Step {
     /// What history.json keeps of this step: a typed value only as its length
     /// ("Typed 12 chars"), never the text. The step on screen keeps the words
     /// until the app quits. Older files lose their typed text on the next save.
-    /// The text this step typed, nil for any other step.
+    /// The text this step typed, nil for any other step and for a step loaded
+    /// from history.json: its "[typed 12 chars]" is a length, not text to count again.
     var typedText: String? {
         switch CommandParser.parse(line)?.command {
-        case .type(let t)?, .typeElement(_, let t)?: return t
+        case .type(let t)?, .typeElement(_, let t)?:
+            return t.range(of: #"^\[typed \d+ chars?\]$"#, options: .regularExpression) == nil ? t : nil
         default: return nil
         }
     }
 
     var persisted: Step {
+        guard typedText != nil else { return self }
         let n: Int, prefix: String
         switch CommandParser.parse(line)?.command {
         case .type(let t)?: (n, prefix) = (t.unicodeScalars.count, "type")
@@ -1561,16 +1564,20 @@ extension Step {
         var s = self
         let chars = n == 1 ? "char" : "chars"
         s.line = "\(prefix) [typed \(n) \(chars)]"
-        s.text = "Typed \(n) \(chars)"
+        s.text = ok ? "Typed \(n) \(chars)" : Self.words(refused: line, via: via)
         return s
     }
 
     /// The words for a step that ran, or that did not: "Clicked" only when it
     /// was. `via` "none" means no input was posted.
     static func words(for line: String, outcome: ExecOutcome) -> String {
-        if outcome.ok { return words(for: line) }
+        outcome.ok ? words(for: line) : words(refused: line, via: outcome.via)
+    }
+
+    /// The verb only, never the typed text: this is also what history.json keeps.
+    static func words(refused line: String, via: String) -> String {
         let verb = line.split(separator: " ").first.map(String.init) ?? "step"
-        return outcome.via == "none" ? "Not sent: \(verb)" : "Not finished: \(verb)"
+        return via == "none" ? "Not sent: \(verb)" : "Not finished: \(verb)"
     }
 
     /// Plain words for a command line ("click 712 116" -> "Clicked").

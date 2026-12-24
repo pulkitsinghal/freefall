@@ -273,6 +273,34 @@ import Testing
         #expect(s.captureProblem == nil)
     }
 
+    /// No capture starts here: only the callbacks of two idle capturers run.
+    @MainActor @Test func aReplacedCapturerReportsNothing() async {
+        var cfg = SessionConfig()
+        cfg.captureEnabled = false
+        cfg.inputTap = false
+        let s = ClientSession(config: cfg)
+        let old = s.newCapturer(), new = s.newCapturer()
+        s.follow(old)
+        s.follow(new)
+        func settle() async {
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
+        s.capturer = new
+        s.capturing = true
+        old.onHold?(.noBounds, 0)
+        old.onError?(ScreenCapturer.needsAccessibility)
+        old.onError?("target app exited")
+        await settle()
+        #expect(s.captureProblem == nil && s.capturing)
+        // The same reports from the current one count.
+        new.onHold?(.noBounds, 0)
+        await settle()
+        #expect(s.captureProblem == SecureFieldMask.Hold.noBounds.overlayText)
+        new.onError?("target app exited")
+        await settle()
+        #expect(s.captureProblem == "The shared app closed" && !s.capturing)
+    }
+
     @Test func aLastingHoldIsReportedOncePerReasonAndClearedWhenFramesFlow() throws {
         let capture = ScreenCapturer(options: CaptureOptions(), clock: SessionClock()) { _ in }
         var reports: [SecureFieldMask.Hold?] = []
