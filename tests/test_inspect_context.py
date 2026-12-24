@@ -5,9 +5,11 @@ import asyncio
 import pytest
 
 from freefall.commands import NORM1000, RESIZED, space_size
+from freefall.providers.base import ProviderError
 from freefall.types import DisplayGeometry, Frame
 
 from test_guide import H, W, guide_brain
+from test_server import frame
 from brain_host import as_brain_host
 
 
@@ -75,3 +77,41 @@ def test_zoom_bounds_are_in_the_numbers_the_model_writes(space):
     right, bottom = (int(n) for n in told.split("shows inspect (")[1].split(")")[0].split(",")[2:])
     assert (w, h) != (W, H)
     assert abs(right - w) <= w / 50 and abs(bottom - h) <= h / 50, (right, bottom, w, h)
+
+
+@pytest.mark.parametrize("change_on_call", [None, 1, 2], ids=["same-frame", "during-inspect", "during-error"])
+def test_unreadable_reply_retries_with_zooms_only_on_the_same_frame(change_on_call):
+    brain, _ = guide_brain([])
+    brain.cfg.frames_per_turn = 2
+    first = brain.ring.newest()
+    brain.ring.push(Frame(first.jpeg, first.width, first.height, first.t + 1))
+    requests = []
+
+    async def stream(messages, *, images, **kwargs):
+        requests.append((list(images), messages[-1].content))
+        if len(requests) == change_on_call:
+            # A fresh frame can have the same timestamp as the one it replaces.
+            old = brain.ring.newest()
+            brain.ring.push(Frame(frame(color="black")[13:], old.width, old.height, old.t))
+        if len(requests) == 1:
+            yield "inspect 96 64 80 70\ninspect 4 5 10 8\n"
+        elif len(requests) == 2:
+            raise ProviderError("ollama error: tool call parsing failed")
+        else:
+            yield 'say "OK"\n'
+
+    brain.provider.stream = stream
+    result = asyncio.run(brain.run("Explain the fields"))
+    assert result.status == "done" and result.turns == 2
+    assert len(requests) == 3
+    original, _ = requests[1]
+    retried, context = requests[2]
+    assert len(original) == 4
+    assert "could not be read by the model server" in context
+    if change_on_call is not None:
+        assert retried == brain.ring.latest(2)
+        assert "shows inspect" not in context
+    else:
+        assert retried == original
+        assert context.count("Image 3 shows inspect (96, 64, 128, 96)") == 1
+        assert context.count("Image 4 shows inspect (4, 5, 14, 13)") == 1
