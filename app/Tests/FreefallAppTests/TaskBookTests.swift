@@ -141,6 +141,18 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(Step.words(for: "click 49 111 left", outcome: ExecOutcome(ok: true, via: "hid-events")) == "Clicked")
 }
 
+/// The parser takes `type:"text"`, so the words for a refused step may not
+/// split the verb off at a space: the text would be kept in history.json.
+@Test(arguments: ["type:\"hunter2\"", "type\"hunter2\"", "type: hunter2", "type:\"hunter2 again\"", "type #4 \"hunter2\""])
+func aRefusedTypeNeverKeepsItsTextHoweverItIsWritten(line: String) {
+    for via in ["none", "pid-events"] {
+        let refused = ExecOutcome(ok: false, error: "target_not_front", via: via)
+        let step = Step(id: "c", line: line, text: Step.words(for: line, outcome: refused), status: .failed, ok: false, via: via)
+        #expect(step.text == (via == "none" ? "Not sent: type" : "Not finished: type"))
+        #expect(!step.persisted.text.contains("hunter2") && !step.persisted.line.contains("hunter2"))
+    }
+}
+
 /// The whole path: the outcome the client reports, the step on screen, the
 /// saved file and what a restart shows from it.
 @MainActor @Test func aRefusedStepStaysRefusedInHistoryAfterARestart() throws {

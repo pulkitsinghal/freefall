@@ -1576,7 +1576,8 @@ extension Step {
 
     /// The verb only, never the typed text: this is also what history.json keeps.
     static func words(refused line: String, via: String) -> String {
-        let verb = line.split(separator: " ").first.map(String.init) ?? "step"
+        // From the parser: `type:"text"` has no space to split the verb off at.
+        let verb = CommandParser.parse(line)?.command?.verb ?? "step"
         return via == "none" ? "Not sent: \(verb)" : "Not finished: \(verb)"
     }
 
